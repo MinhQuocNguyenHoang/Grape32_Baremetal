@@ -1,0 +1,3 @@
+[submodule "hardware"]
+	path = hardware
+	url = git@github.com:grapetechvn/Grapini32_Grape32Unleashed_Boards.git
