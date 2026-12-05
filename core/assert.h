@@ -15,11 +15,11 @@
 void bsp_assert_failed(const char *file, uint32_t line);
 
 #ifdef DEBUG
-#define BSP_ASSERT(expr)                              \
-    do {                                              \
-        if (!(expr)) {                                \
-            bsp_assert_failed(__FILE__, __LINE__);    \
-        }                                             \
+#define BSP_ASSERT(expr)                                                                           \
+    do {                                                                                           \
+        if (!(expr)) {                                                                             \
+            bsp_assert_failed(__FILE__, __LINE__);                                                 \
+        }                                                                                          \
     } while (0)
 #else
 #define BSP_ASSERT(expr) ((void)(expr))

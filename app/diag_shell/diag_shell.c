@@ -8,10 +8,6 @@
  *   - Dispatch đến bảng lệnh tĩnh (cmd_table[])
  */
 
-void diag_shell_init(void) {
-    /* TODO (Phase 1) */
-}
+void diag_shell_init(void) { /* TODO (Phase 1) */ }
 
-void diag_shell_poll(void) {
-    /* TODO (Phase 1) */
-}
+void diag_shell_poll(void) { /* TODO (Phase 1) */ }
