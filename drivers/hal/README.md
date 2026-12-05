@@ -11,4 +11,4 @@ Tầng driver ngoại vi trực tiếp trên struct thanh ghi tự định nghĩ
 - **Phase 6:** `flash.h/.c`
 - **Phase 7:** `usb.h/.c`
 
-Khi thêm file `.c` mới, bỏ comment dòng tương ứng trong `CMakeLists.txt` ở thư mục gốc.
+Khi thêm file `.c` mới, bỏ comment dòng tương ứng trong `Makefile` ở thư mục gốc.

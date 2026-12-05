@@ -18,7 +18,7 @@ Grape32_Baremetal/
 ├── tests/
 │   └── hil_python/         # pytest + pyserial chạy test tự động trực tiếp trên board thật
 ├── scripts/                # flash_jlink.sh, debug_jlink.sh, flash_openocd.sh, serial.sh, check_elf.py
-├── cmake/                  # arm-none-eabi-gcc.cmake
+├── Makefile                # GNU Make build system trên Linux (arm-none-eabi-gcc)
 ├── docs/                   # HARDWARE_PINOUT.md, MEMORY_MAP.md, ARCHITECTURE.md, ROADMAP.md, captures/
 └── hardware/               # Submodule tài liệu gốc Grapetech (Schematics, User Guide, Sample code)
 ```
@@ -36,7 +36,7 @@ Grape32_Baremetal/
 ### Ubuntu / Debian
 ```bash
 sudo apt update
-sudo apt install -y gcc-arm-none-eabi binutils-arm-none-eabi gdb-multiarch openocd picocom
+sudo apt install -y make gcc-arm-none-eabi binutils-arm-none-eabi gdb-multiarch openocd picocom
 ```
 
 ### SEGGER J-Link Software (cho mạch nạp J-Link OB trên board)
@@ -52,24 +52,24 @@ pip install -r tests/hil_python/requirements.txt
 ## Quy trình Build, Verify, Flash & HIL Test
 
 ```bash
-# 1. Build firmware (CMake + Ninja, C11 freestanding, -nostdlib)
-cmake --preset debug
-cmake --build --preset debug
+# 1. Build firmware (GNU Make, C11 freestanding, -nostdlib)
+make
+# (hoặc build tối ưu -O2: make release, xem full command: make V=1)
 
 # 2. Kiểm tra nhanh ELF/BIN (.isr_vector @ 0x08000000, MSP = 0x2000C000, không lọt libc)
-./scripts/check_elf.py
+make check
 
 # 3. Nạp lên Grape32 Unleashed qua J-Link OB
-./scripts/flash_jlink.sh
+make flash
 
 # (Dự phòng nếu dùng ST-Link V2)
-./scripts/flash_openocd.sh
+make flash-openocd
 
 # 4. Debug GDB với J-Link GDB Server
-./scripts/debug_jlink.sh
+make debug
 
 # 5. Mở UART Diagnostic Shell (USART1 VCP: PB6/PB7, 115200 8N1)
-./scripts/serial.sh /dev/ttyACM0 115200
+make serial PORT=/dev/ttyACM0 BAUD=115200
 
 # 6. Chạy HIL tests tự động trên board thật (từ Phase 1+)
 pytest tests/hil_python --port /dev/ttyACM0 -m bringup
