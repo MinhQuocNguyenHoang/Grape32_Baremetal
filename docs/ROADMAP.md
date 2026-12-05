@@ -1,99 +1,91 @@
-# Lộ trình luyện tập Bare-Metal 100% — Grape32 Unleashed
+# Lộ trình xây dựng Mini-BSP Bare-Metal — Grape32 Unleashed
 
-Mỗi Phase đều có mục tiêu học rõ ràng, tài liệu tham chiếu (RM0008 / PM0056), các file cần tự viết và tiêu chí nghiệm thu trên board thật. Khi hoàn thành mỗi Phase, gửi code để review rồi mới sang Phase kế tiếp.
+Lộ trình tập trung thẳng vào kỹ năng **low-level firmware / board bring-up / mini-BSP**: đưa **Clock + Fault Dump + UART Diagnostic Shell (`md`/`mw`/`sysinfo`)** lên sớm ngay từ Phase 1 để dùng chính nó làm công cụ debug và chạy **HIL Python (`pytest + pyserial`)** xuyên suốt các phase sau.
 
 ---
 
-## Phase 0: Bring-up từ con số 0 (Linker + Startup C + Blink)
-- **Trọng tâm:** Hiểu trọn vẹn chuỗi từ lúc cấp nguồn → Fetch MSP & Reset Vector → `Reset_Handler` (copy `.data`, zero `.bss`) → `main()` → ghi thanh ghi bật LED.
-- **Tài liệu:** [docs/phases/PHASE_00_BRINGUP.md](phases/PHASE_00_BRINGUP.md), RM0008 Ch.3/7/9, PM0056 Ch.2.
+## Phase 0: Bring-up từ con số 0 (`boot/` + `drivers/reg/` + Blink)
+- **Trọng tâm:** Hiểu trọn vẹn chuỗi phần cứng từ lúc cấp nguồn → nạp MSP & Reset Vector → `Reset_Handler` (copy `.data`, zero `.bss`) → `main()` → ghi trực tiếp thanh ghi bật LED.
+- **Tài liệu:** [docs/phases/PHASE_00_BRINGUP.md](phases/PHASE_00_BRINGUP.md), [docs/MEMORY_MAP.md](MEMORY_MAP.md), RM0008 Ch.3/7/9, PM0056 Ch.2.
 - **Tự viết:**
-  - `arch/cortex-m3/linker/stm32f103rc_app.ld`
-  - `arch/cortex-m3/include/core_cm3.h` (khung cơ bản + inline asm cơ bản)
-  - `arch/cortex-m3/src/startup.c` (`.isr_vector` + `Reset_Handler` + `Default_Handler`)
-  - `soc/stm32f103rc/include/memory_map.h` & `stm32f103rc.h` (bắt đầu với `RCC`, `GPIOB`)
-  - `app/src/main.c` (chớp tắt 4 LED `PB12..PB15` ở 8 MHz HSI mặc định)
-- **Nghiệm thu:** Build ra `.elf/.bin` không warning, nạp bằng J-Link OB, 4 LED `PB12..PB15` nhấp nháy đúng thứ tự; kiểm tra `.map` thấy `.isr_vector` tại `0x08000000`, biến global khởi tạo (`.data`) và biến bằng 0 (`.bss`) mang đúng giá trị trong GDB.
+  - `boot/stm32f103rc.ld`
+  - `boot/startup.c`
+  - `drivers/reg/core_cm3.h`, `drivers/reg/memory_map.h`, `drivers/reg/stm32f103rc.h` (bắt đầu với `RCC`, `GPIOB`)
+  - `app/main.c` (chớp tắt 4 LED `PB12..PB15` ở 8 MHz HSI mặc định + biến kiểm chứng `.data`/`.bss`)
+- **Nghiệm thu:** Build sạch với `-Werror`; `./scripts/check_elf.py` PASS; nạp J-Link OB thấy 4 LED nháy tuần tự; kiểm tra `g_test_data` & `g_test_bss` đúng trong GDB.
 
 ---
 
-## Phase 1: Core Architecture, Clock 72 MHz, GPIO, AFIO & EXTI
-- **Trọng tâm:** Làm chủ cây clock STM32F103 (Flash wait states 2WS!), Cortex-M3 Core peripherals (`SCB`, `NVIC`, `SysTick`, `DWT`), xử lý bẫy `AFIO` SWJ remap và ngắt ngoài có chống dội.
-- **Tài liệu:** RM0008 Ch.3.3.3 (Flash ACR), Ch.7 (RCC), Ch.9 (GPIO & AFIO), Ch.10 (EXTI); PM0056 Ch.4 (SCB, NVIC, SysTick).
+## Phase 1: Clock 72 MHz, Core/Fault Dump, USART1 & Diagnostic Shell
+- **Trọng tâm:** Dựng xong toàn bộ nền tảng chuẩn đoán phần cứng: cây clock 72 MHz (Flash 2WS!), `SysTick` 1 ms + `DWT_CYCCNT` đo timing chính xác từng chu kỳ, `AFIO` shadow `MAPR` (`SWJ_CFG=010`), **HardFault/BusFault/UsageFault stack frame dump**, và **UART Diagnostic Shell** kiểu U-Boot.
+- **Tài liệu:** RM0008 Ch.3.3.3, Ch.7, Ch.9, Ch.27, Ch.30; PM0056 Ch.2.3.7 & Ch.4.
 - **Tự viết:**
-  - Hoàn thiện `core_cm3.h` (`SCB`, `NVIC`, `SysTick`, `DWT_CYCCNT`, `HardFault_Handler` dump stack frame)
-  - `drivers/`: `rcc` (HSE 8 MHz → PLL ×9 = 72 MHz, APB1=36 MHz, APB2=72 MHz, ADC=12 MHz), `afio` (shadow `MAPR` + `SWJ_CFG=010`), `gpio`, `exti`
-  - `bsp/`: `board_pins.h`, `led` (`PB12..15`), `rgb` (`PA15/PB3/PB10` Active LOW), `button` (`PA0` Active HIGH, `PB1/PB2` Active LOW + debounce)
-- **Nghiệm thu:** `delay_ms()` chính xác bằng SysTick 1 ms (đo kiểm bằng DWT cycle counter = 72,000 cycles/ms); nhấn `BTN_WKUP`/`BTN1`/`BTN2` tạo ngắt EXTI đổi màu LED RGB & pattern 4 LED mượt, không bị dội phím.
+  - Hoàn thiện `drivers/reg/core_cm3.h` (`SCB`, `NVIC`, `SysTick`, `DWT`) & bổ sung `FLASH`, `AFIO`, `GPIOA..D`, `USART1` trong `stm32f103rc.h`
+  - `drivers/hal/`: `rcc`, `afio`, `gpio`, `usart` (`USART1` remap `PB6/PB7`, 115200 8N1 — polling TX cho fault/assert + RX IRQ vào ring buffer)
+  - `core/`: `time` (`delay_ms`, `delay_us` bằng `DWT`), `ringbuf`, `log` (`mini_printf`), `fault` (naked asm chọn MSP/PSP + dump `R0..R3,R12,LR,PC,xPSR,CFSR,HFSR,MMFAR,BFAR`), `assert`
+  - `drivers/bsp/`: `board_pins.h`, `board.c`, `led.c`
+  - `app/diag_shell/`: `help`, `sysinfo` (CPUID, Flash size, 96-bit UID, clock tree, reset cause `RCC->CSR`), `md`, `mw`, `fault <div0|badaddr|undef>`, `led`
+- **Nghiệm thu:**
+  - Chạy `pytest tests/hil_python -m bringup` PASS 100% trên board thật!
+  - Gõ `fault div0` / `fault badaddr` in ra đúng địa chỉ `PC` gây lỗi + cờ `CFSR` khớp với `grape32_bsp.lst`.
+  - Đo `delay_ms(1)` bằng `DWT->CYCCNT` đạt ~72,000 cycles.
 
 ---
 
-## Phase 2: Timers, PWM, USART1 + RingBuffer & Interactive UART CLI
-- **Trọng tâm:** Làm chủ Timer tổng quát & nâng cao (`TIM1`/`TIM2`/`TIM3`/`TIM4`), giao tiếp nối tiếp bất đồng bộ qua ngắt + RingBuffer, tự viết `mini_printf` freestanding và dựng **UART CLI Shell** làm công cụ test xuyên suốt các chặng sau.
-- **Tài liệu:** RM0008 Ch.14 (TIM1), Ch.15 (TIM2–5), Ch.27 (USART).
+## Phase 2: EXTI, Timers, PWM & DMA1
+- **Trọng tâm:** Làm chủ ngắt ngoài (`EXTI` + debounce), General/Advanced Timers (`TIM1->BDTR.MOE`!), PWM điều chế và **DMA1** chuyển dữ liệu không cần CPU.
+- **Tài liệu:** RM0008 Ch.10 (EXTI), Ch.13 (DMA), Ch.14 (TIM1), Ch.15 (TIM2–5).
 - **Tự viết:**
-  - `common/`: `ringbuf`, `mini_printf` (`%d %u %x %s %c`), `cli` (tách token lệnh) + **Host Unit Tests** cho cả 3 module!
-  - `drivers/`: `tim` (delay µs, PWM, `TIM1->BDTR.MOE` cho Advanced Timer!), `usart` (`USART1` remap `PB6/PB7`, 115200 8N1, RX interrupt + TX ringbuffer)
-  - `bsp/`: `rgb` nâng cấp PWM (`TIM2` full remap), `buzzer` (`PA10` `TIM1_CH3` phát nốt nhạc), `servo` (`PA8` `TIM1_CH1` 50 Hz 0°–180°)
-  - `app/`: Tích hợp UART CLI Shell (`help`, `info`, `led`, `rgb`, `buzz`, `servo`)
-- **Nghiệm thu:** Host unit tests pass 100%; kết nối `picocom -b 115200` qua USB J-Link VCP gõ lệnh điều khiển mượt LED, pha màu RGB PWM, kêu Buzzer theo tần số và xoay Servo đúng góc.
+  - `drivers/hal/`: `exti`, `tim` (base timer + PWM), `dma` (nâng cấp `USART1 TX` sang DMA)
+  - `drivers/bsp/`: `button` (`PA0`, `PB1`, `PB2`), `rgb` (`PA15/PB3/PB10` Active LOW qua `TIM2` full remap), `buzzer` (`PA10` `TIM1_CH3`), `servo` (`PA8` `TIM1_CH1` 50 Hz)
+  - Lệnh diag: `gpio`, `rgb`, `pwm`
+- **Nghiệm thu:** Nút nhấn EXTI phản hồi mượt không dội; chụp sóng PWM `TIM1`/`TIM2` bằng Logic Analyzer/Oscilloscope khớp tần số & duty cycle (lưu ảnh vào `docs/captures/`).
 
 ---
 
-## Phase 3: DMA1 & Cảm biến (ADC1 Multi-channel + 1-Wire DHT11)
-- **Trọng tâm:** Chuyển dữ liệu không cần CPU với `DMA1`, hiểu timing chuyển đổi ADC + calibration tự động, và xử lý giao thức bit-banging chính xác từng micro-giây (DHT11).
+## Phase 3: ADC1 Multi-Channel DMA & Cảm biến (`LM35`, `VR2`, `CDS1`, `DHT11`)
+- **Trọng tâm:** Calibration ADC1, Scan + Circular DMA trên nhiều kênh + `Vrefint`/Internal Temp, và bit-banging 1-wire chuẩn từng micro-giây bằng `DWT`.
 - **Tài liệu:** RM0008 Ch.11 (ADC), Ch.13 (DMA).
 - **Tự viết:**
-  - `drivers/`: `dma` (kênh DMA1 cho USART TX, ADC1 Scan+Circular), `adc` (Calibration + Single & Continuous Scan DMA trên `IN1/PA1`, `IN2/PA2`, `IN3/PA3` + cảm biến nhiệt độ nội/Vrefint)
-  - `bsp/`: `sensors_analog` (đổi ra mV, % biến trở, độ sáng CDS1, °C của LM35), `dht11` (`PB0`, dùng `DWT` hoặc `TIM` đếm µs chính xác, kiểm tra checksum 8-bit)
-  - CLI commands: `adc`, `dht11`, `sensor watch`
-- **Nghiệm thu:** Vặn biến trở `VR2`, che quang trở `CDS1`, chạm tay vào `LM35` thấy giá trị đọc qua DMA thay đổi tức thời và ổn định; đọc `DHT11` ra đúng nhiệt độ/độ ẩm, checksum khớp 100%, không treo khi rút cảm biến.
+  - `drivers/hal/adc.h/.c` (`IN1/PA1`, `IN2/PA2`, `IN3/PA3` — lưu ý errata schematic ghi nhầm IN8!, `Vrefint`)
+  - `drivers/bsp/`: `sensors_analog`, `dht11` (`PB0`, timeout chống treo, verify checksum 8-bit)
+  - Lệnh diag: `adc`, `dht11` + mở rộng `tests/hil_python/test_peripherals.py` (`-m adc`)
+- **Nghiệm thu:** `pytest -m adc` PASS; đọc `LM35`/`VR2`/`CDS1` qua DMA ổn định; đọc `DHT11` checksum khớp 100%, chụp timing 1-wire lưu vào `docs/captures/`.
 
 ---
 
-## Phase 4: Hệ thống hiển thị dùng chung bus `PC0..PC11` (7-Seg & LCD 16x2)
-- **Trọng tâm:** Quản lý xung đột phần cứng (bus sharing `PC0..PC11`), kỹ thuật quét LED 7 đoạn không nhấp nháy bằng Timer ISR, và khởi tạo chuẩn HD44780 8-bit theo đúng datasheet timing (không có chân đọc Busy Flag vì `RW = GND`).
-- **Tài liệu:** Datasheet HD44780, `hardware/Schematics/Grape32Unleashed_schematic.pdf` (trang Display).
+## Phase 4: Bus I2C1 (`DS1307`, `24Cxx EEPROM`), RTC nội, IWDG & PWR
+- **Trọng tâm:** Chinh phục ngoại vi khó nhất nhì của STM32F1 (`I2C1` state machine: EV5/EV6/EV7/EV8, bit `POS` khi đọc 2 byte, timeout & **bus recovery 9 xung SCL** khi SDA bị kẹt LOW), LSE 32.768 kHz + Backup Domain và Independent Watchdog.
+- **Tài liệu:** RM0008 Ch.5 (PWR), Ch.6 (BKP), Ch.18 (RTC), Ch.19 (IWDG), Ch.26 (I2C).
 - **Tự viết:**
-  - `bsp/`: `display_mux` (quản lý trạng thái độc quyền LCD vs 7-Seg), `seg7` (quét 4 số qua `TIM3`/`TIM4` ISR ≥ 200 Hz, bảng mã 0–9/A–F/ký tự, dấu chấm DP), `lcd1602` (8-bit parallel `PC0..PC7`, `RS=PC8`, `EN=PC9`, chỉnh contrast bằng `PA9` `TIM1_CH2` PWM)
-  - CLI commands: `seg7 <text>`, `lcd <line> <text>`, `lcd contrast <0..100>`
-- **Nghiệm thu:** Chuyển jumper `JP1` sang `VDD_7SEG` hiển thị số/đếm giây sắc nét không bóng ma; chuyển `JP1` sang `VDD_LCD` hiển thị 2 dòng ký tự + custom char, đọc cảm biến hiển thị trực tiếp lên LCD.
+  - `drivers/hal/`: `i2c` (`PB8/PB9` remap, 100 kHz, đọc 1/2/N byte + bus recovery), `rtc`, `iwdg`, `pwr` (Sleep/Stop)
+  - `drivers/bsp/`: `ds1307` (BCD), `eeprom_24c` (page boundary split + ACK polling)
+  - Lệnh diag: `i2c scan/rd/wr`, `rtc`, `ds1307`, `eeprom`, `iwdg`
+- **Nghiệm thu:** `pytest -m i2c` PASS; ghi/đọc EEPROM vượt ranh giới page không mất dữ liệu; rút nguồn chính (giữ pin coin-cell) RTC/DS1307 vẫn chạy; chụp giao dịch I2C lưu vào `docs/captures/`.
 
 ---
 
-## Phase 5: Bus I2C1 (`DS1307`, `24Cxx EEPROM`), RTC nội & Power/Watchdog
-- **Trọng tâm:** Chinh phục ngoại vi khó nổi tiếng của STM32F1 (`I2C1` state machine: EV5/EV6/EV7/EV8, POS bit khi đọc 2 byte, bus recovery khi SDA bị kẹt LOW!), đồng hồ thời gian thực với LSE 32.768 kHz, và cơ chế phục hồi sự cố (`IWDG`).
-- **Tài liệu:** RM0008 Ch.5 (PWR), Ch.6 (Backup Registers), Ch.18 (RTC), Ch.19 (IWDG), Ch.26 (I2C); Datasheet DS1307 & AT24Cxx.
+## Phase 5: Bus SPI1 (`W25Q32`, `MCP4921`, `MicroSD`) & Bus Display (`PC0..PC11`)
+- **Trọng tâm:** Quản lý nhiều thiết bị chia sẻ 1 bus SPI (`PA5/PA6/PA7`) với CS & prescaler độc lập (Polling + DMA), quản lý xung đột phần cứng trên bus dùng chung `PC0..PC11` (LCD 16x2 vs 7-Seg qua `JP1`).
+- **Tài liệu:** RM0008 Ch.25 (SPI), Datasheet W25Q32 / MCP4921 / SD Physical Layer (SPI mode) / HD44780.
 - **Tự viết:**
-  - `drivers/`: `i2c` (`PB8/PB9` remap, 100 kHz Standard Mode, xử lý đủ trường hợp đọc 1/2/N byte, NACK, timeout & bus recovery 9 xung SCL), `rtc` (LSE 32.768 kHz, BKP domain), `iwdg`, `pwr` (Sleep/Stop)
-  - `bsp/`: `ds1307` (BCD encode/decode + Host Unit Test), `eeprom_24c` (byte/page write xử lý page boundary + ACK polling)
-  - CLI commands: `i2c scan`, `rtc get/set`, `ds1307 get/set`, `eeprom read/write/dump`, `iwdg test`
-- **Nghiệm thu:** `i2c scan` phát hiện đúng `0x68` (DS1307) và `0x5x` (EEPROM); ghi/đọc dữ liệu vượt ranh giới page EEPROM không mất byte; rút nguồn giữ pin coin-cell vẫn giữ đúng giờ RTC/DS1307.
+  - `drivers/hal/spi.h/.c` (multi-device config, polling + DMA)
+  - `drivers/bsp/`:
+    - `w25q32` (`PB5` CS — JEDEC ID, Sector Erase 4 KB, Page Program 256 B, Busy polling)
+    - `mcp4921` (`PB4` CS — DAC 12-bit phát DC & sóng sin qua LUT + Timer ra jack 3.5mm)
+    - `sdcard` (`PA4` CS, `PB11` CD — `CMD0/CMD8/ACMD41/CMD58`, đọc/ghi block 512 B `CMD17/CMD24`)
+    - `seg7` & `lcd1602` (bus sharing `PC0..PC11`, `PA9` `TIM1_CH2` contrast PWM — optional tùy chọn theo jumper `JP1`)
+  - Lệnh diag: `sflash`, `dac`, `sd`, `seg7`, `lcd`
+- **Nghiệm thu:** `pytest -m spi` PASS; đọc đúng JEDEC ID + erase/write/verify CRC32 trên W25Q32; init thành công MicroSD & đọc MBR signature `0x55AA`; chụp sóng SPI + audio sine lưu vào `docs/captures/`.
 
 ---
 
-## Phase 6: Bus SPI1 (`MCP4921 DAC`, `W25Q32 Flash`, `MicroSD Card`)
-- **Trọng tâm:** Quản lý nhiều thiết bị chung 1 bus SPI với cấu hình tốc độ/CS độc lập, phát tín hiệu tương tự (Audio Sine/Wave qua DAC + Timer/DMA), giao tiếp NOR Flash (JEDEC ID, Sector Erase, Page Program), và giao thức khởi tạo/đọc ghi block MicroSD qua SPI.
-- **Tài liệu:** RM0008 Ch.25 (SPI); Datasheet MCP4921, W25Q32, SD Physical Layer Simplified Spec (SPI mode).
-- **Tự viết:**
-  - `drivers/`: `spi` (`SPI1` `PA5/PA6/PA7`, hỗ trợ đổi baud prescaler & mode, polling + DMA)
-  - `bsp/`:
-    - `mcp4921` (`PB4` CS — phát mức DC & sóng sin ra jack 3.5mm bằng bảng LUT + Timer)
-    - `spi_flash` (`PB5` CS — đọc JEDEC ID, Read/Write Enable, Sector Erase 4 KB, Page Program 256 B, Status Busy polling)
-    - `sdcard` (`PA4` CS, `PB11` CD — chuỗi init `CMD0/CMD8/ACMD41/CMD58`, đọc/ghi sector 512 B với `CMD17/CMD24`; tùy chọn đọc MBR/FAT32 cơ bản)
-  - CLI commands: `dac dc/sine`, `sflash id/erase/write/read`, `sd init/read/write`
-- **Nghiệm thu:** Nghe được âm thanh sóng sin/tone rõ từ jack 3.5mm; đọc đúng JEDEC ID của Flash `U4`, xóa/ghi/đọc lại khớp CRC32; khởi tạo thành công thẻ MicroSD SDHC và đọc được sector 0 (MBR signature `0x55AA`).
+## Phase 6: Internal Flash Controller & Custom Bootloader
+- **Trọng tâm:** Driver Flash nội STM32F103RC (`KEYR` unlock, 2 KB page erase, 16-bit half-word program) và **Custom Bootloader** chạy tại `0x0800_0000` (xác thực header + CRC32, nạp qua UART1, jump sang App bằng `SCB->VTOR` + cập nhật `MSP`, quay về Bootloader bằng RAM magic flag).
+- **Nghiệm thu:** Nạp firmware App mới qua UART không cần J-Link, kiểm tra nhảy 2 chiều Bootloader ↔ App và rollback khi ảnh hỏng CRC.
 
 ---
 
-## Phase 7: Internal Flash Controller & Custom Bootloader
-- **Trọng tâm:** Tự viết driver Flash nội STM32F103RC (Unlock KEYR, Erase page 2 KB, Program half-word 16-bit) và xây dựng **Custom Bootloader** hoàn chỉnh.
-- **Ghi chú:** *Kiến trúc chi tiết (phân vùng Flash, giao thức nạp UART/CRC32, cơ chế jump `SCB->VTOR`, RAM magic flag, dual-slot hay SPI Flash staging/rollback) sẽ được thảo luận & lập spec riêng khi hoàn tất Phase 6.*
-- **Nghiệm thu:** Bootloader chạy tại `0x0800_0000`, xác thực tính toàn vẹn App (CRC32 + Header), nạp App mới không cần J-Link và nhảy sang chạy App + quay lại Bootloader theo lệnh CLI thành công.
-
----
-
-## Phase 8 (Boss cuối): USB 2.0 Full-Speed Device thuần thanh ghi
-- **Trọng tâm:** Chinh phục khối USB PMA (Packet Memory Area — chú ý kiến trúc truy cập 16-bit/32-bit stride của STM32F1!), Endpoint 0 Control Transfer, Enumeration (Device/Config/String Descriptors), và dựng lớp **CDC-ACM (Virtual COM)** hoặc **HID** không dùng bất kỳ thư viện USB stack nào.
-- **Tài liệu:** RM0008 Ch.23 (USB full-speed device interface), USB 2.0 Specification Ch.9.
-- **Nghiệm thu:** Cắm cáp vào cổng USB `J7` (bên phải board), Linux `dmesg` / `lsusb` nhận diện đúng thiết bị tự tạo (VID/PID/Product String) và truyền nhận dữ liệu 2 chiều ổn định.
+## Phase 7 (Boss cuối): USB 2.0 Full-Speed Device thuần thanh ghi
+- **Trọng tâm:** Làm chủ khối USB PMA (kiến trúc 16-bit/32-bit stride đặc thù của STM32F1), Endpoint 0 Control Transfer, Enumeration (Device/Config/String Descriptors) và dựng lớp **CDC-ACM** hoặc **HID** 100% không dùng USB stack có sẵn.
+- **Nghiệm thu:** Cắm cổng USB `J7`, `dmesg` / `lsusb` trên Linux nhận đúng thiết bị tự định nghĩa và truyền nhận 2 chiều ổn định.

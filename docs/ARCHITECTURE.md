@@ -1,87 +1,65 @@
-# Kiến trúc Firmware Bare-Metal (Grape32 Unleashed)
+# Kiến trúc Mini-BSP Bare-Metal — Grape32 Unleashed
 
 ## 1. Triết lý thiết kế
-1. **Zero-Dependency Bare-Metal:** Không dùng ST HAL, không dùng ST LL, không dùng CMSIS headers. Mọi địa chỉ thanh ghi, bitfield, vector table, startup code và linker script đều tự định nghĩa trực tiếp từ **RM0008**, **PM0056** và **DS5792**.
-2. **C11 Freestanding (`-ffreestanding -nostdlib`):** Chỉ link `libgcc` (cho các phép chia/nhân 64-bit nếu cần). Không phụ thuộc `newlib`/`stdio` ẩn giấu dưới nền — tự viết `memcpy`/`memset`, ring buffer, `mini_printf` để kiểm soát 100% RAM/Flash/Stack.
-3. **Phân lớp chặt chẽ (Strict Layering):** Tầng dưới tuyệt đối không `#include` tầng trên. Tầng ứng dụng & BSP không chọc trực tiếp vào thanh ghi thô của MCU.
-4. **Học theo chiều sâu (Polling → Interrupt → DMA):** Với các giao tiếp quan trọng (UART, ADC, SPI, I2C), luôn viết phiên bản blocking/polling hoạt động ổn định trước, sau đó nâng cấp lên Interrupt và DMA.
+1. **100% Bare-Metal & Hand-Written Registers:** Không dùng ST HAL, không dùng ST LL, không dùng CMSIS headers hay bất kỳ framework nào. Toàn bộ struct thanh ghi, bitmask, vector table, startup code và linker script đều tự viết trực tiếp từ **RM0008**, **PM0056** và **DS5792**.
+2. **C11 Freestanding (`-ffreestanding -nostdlib`):** Chỉ link `libgcc` (cho helper chia/nhân 64-bit nếu có). Không `malloc`, không `newlib`/`stdio` ẩn — tự kiểm soát 100% Flash, SRAM và Stack.
+3. **Phẳng, gọn, thực chiến kiểu Mini-BSP:** Đặt file `.h` và `.c` cạnh nhau trong từng thư mục (`drivers/hal/`, `drivers/bsp/`, `core/`) thay vì tách tầng lồng sâu.
+4. **Kiểm chứng trên phần cứng thật (Hardware-First Verification):**
+   - Kiểm tra nhị phân (`.map`, `.lst`, `scripts/check_elf.py`).
+   - Debug trực tiếp qua **J-Link GDB**, **HardFault register dump** và **UART Diagnostic Shell** (`md`/`mw`, `sysinfo`, `fault`).
+   - Tự động hóa regression test trên board thật bằng **`tests/hil_python/` (`pytest + pyserial`)**.
+   - Đối chiếu timing thực tế bằng **Logic Analyzer / Oscilloscope** (lưu ảnh chụp sóng tại `docs/captures/`).
 
 ---
 
-## 2. Sơ đồ phân lớp (Layered Architecture)
+## 2. Sơ đồ phân lớp Mini-BSP
 
 ```text
 +-----------------------------------------------------------------------+
-|  Layer 5: Targets (app/ & bootloader/)                                |
-|    - app/: Unified Application + Interactive UART CLI/Shell           |
-|    - bootloader/: Custom Bootloader (thiết kế chi tiết ở Phase 7)     |
+|  app/                                                                 |
+|    - main.c, diag_shell/ (UART CLI: sysinfo, md, mw, fault, i2c, spi) |
 +-----------------------------------+-----------------------------------+
                                     |
 +-----------------------------------v-----------------------------------+
-|  Layer 4: BSP & External Device Drivers (bsp/grape32_unleashed/)      |
-|    - board_pins.h, board_init()                                       |
-|    - led, rgb, button, buzzer, servo                                  |
-|    - lcd1602, seg7, dht11, sensors_analog                             |
-|    - ds1307, eeprom_24c, spi_flash, mcp4921, sdcard                   |
+|  drivers/bsp/                                                         |
+|    - board_pins.h, board.c                                            |
+|    - led, rgb, button, buzzer, servo, dht11, sensors_analog           |
+|    - ds1307, eeprom_24c, w25q32, mcp4921, sdcard, lcd1602, seg7       |
 +-----------------------------------+-----------------------------------+
                                     |
 +-----------------------------------v-----------------------------------+
-|  Layer 3: MCU Peripheral Drivers (drivers/)   |  common/ (Portable)   |
-|    - rcc, afio, gpio, exti, tim, dma          |  - ringbuf, crc32     |
-|    - usart, adc, i2c, spi, flash, rtc         |  - mini_printf, log   |
-|    - iwdg, pwr, usb                           |  - cli_parser, status |
-+----------------------+------------------------+-----------------------+
-                       |
-+----------------------v------------------------------------------------+
-|  Layer 2: SoC Register Map (soc/stm32f103rc/)                         |
-|    - memory_map.h, stm32f103rc.h (peripheral structs & bit masks)     |
-+----------------------+------------------------------------------------+
-                       |
-+----------------------v------------------------------------------------+
-|  Layer 1: CPU Architecture (arch/cortex-m3/)                          |
-|    - core_cm3.h (SCB, NVIC, SysTick, DWT, intrinsic asm wrappers)     |
-|    - startup.c (Vector table, Reset_Handler, Fault handlers)          |
-|    - linker/stm32f103rc_app.ld (& sau này bootloader.ld)              |
+|  drivers/hal/                        |  core/                         |
+|    - rcc, afio, gpio, exti, tim      |    - status.h, mem.h/.c        |
+|    - usart, dma, adc, i2c, spi       |    - fault.h/.c, assert.h      |
+|    - rtc, iwdg, pwr, flash, usb      |    - time.h/.c, ringbuf, log   |
++-------------------+------------------+-------------------+------------+
+                    |                                      |
++-------------------v--------------------------------------v------------+
+|  drivers/reg/  (100% Hand-Written Register Structs, Header-Only)      |
+|    - core_cm3.h, memory_map.h, stm32f103rc.h                          |
++-------------------+---------------------------------------------------+
+                    |
++-------------------v---------------------------------------------------+
+|  boot/                                                                |
+|    - stm32f103rc.ld (Linker Script), startup.c (Vector Table & Reset) |
 +-----------------------------------------------------------------------+
 ```
 
 ---
 
-## 3. Quy tắc phụ thuộc & Thiết kế API
+## 3. Quy tắc phụ thuộc & Coding Convention
 
-### 3.1. Quy tắc `#include`
-- `arch/` → chỉ include chuẩn freestanding (`<stdint.h>`, `<stddef.h>`, `<stdbool.h>`).
-- `soc/` → có thể include `arch/` (cho kiểu `volatile` / IRQ number).
-- `common/` → **100% portable C11**, không include `arch/` hay `soc/` để biên dịch và chạy **Host Unit Test** trực tiếp bằng GCC trên Linux!
-- `drivers/` → chỉ include `arch/`, `soc/`, `common/`.
-- `bsp/` → chỉ include `drivers/`, `common/`.
-- `app/` và `bootloader/` → dùng `bsp/`, `drivers/`, `common/`.
+### 3.1. Chiều `#include`
+- `boot/` → chỉ include `<stdint.h>` (và `drivers/reg/` nếu cần).
+- `drivers/reg/` → chỉ include chuẩn freestanding (`<stdint.h>`, `<stddef.h>`). Dùng `_Static_assert(offsetof(...))` để xác minh offset thanh ghi ngay lúc biên dịch.
+- `core/` → chỉ include `drivers/reg/` (cho `SCB`/`SysTick`/`DWT`/`USART1` polling dump) và `<stdint.h>`, `<stddef.h>`, `<stdbool.h>`.
+- `drivers/hal/` → chỉ include `drivers/reg/` và `core/`.
+- `drivers/bsp/` → chỉ include `drivers/hal/` và `core/` (không chọc thẳng thanh ghi MCU trừ trường hợp đặc biệt có chú thích rõ).
+- `app/` → gọi `drivers/bsp/`, `drivers/hal/`, `core/`.
 
-### 3.2. Quy ước mã lỗi & đặt tên
-- Dùng enum thống nhất trong `common/include/status.h`:
-  - `STATUS_OK = 0`
-  - `STATUS_ERR_PARAM`, `STATUS_ERR_TIMEOUT`, `STATUS_ERR_BUSY`, `STATUS_ERR_NACK`, `STATUS_ERR_CRC`, `STATUS_ERR_IO`, `STATUS_ERR_UNSUPPORTED`
-- Mọi thao tác chờ cờ phần cứng (`while (...)`) **bắt buộc có timeout** (dựa trên SysTick hoặc bộ đếm vòng lặp) để tránh treo cứng MCU.
-- Đặt tên theo tiền tố module:
-  - Driver MCU: `rcc_*`, `gpio_*`, `usart_*`, `spi_*`, `i2c_*`, `adc_*`, `tim_*`, `dma_*`, `flash_*`
-  - BSP: `board_*`, `led_*`, `rgb_*`, `btn_*`, `lcd_*`, `seg7_*`, `dht11_*`, `ds1307_*`, `eeprom_*`, `w25q_*`, `mcp4921_*`, `sd_*`
-- Kiểu dữ liệu rõ độ rộng (`uint8_t`, `uint16_t`, `uint32_t`, `int32_t`). Mọi thanh ghi phần cứng bắt buộc có `volatile` (`#define __IO volatile`).
-
-### 3.3. Quy ước thanh ghi & Interrupt
-- Ghi các thanh ghi có hiệu ứng phụ (như `GPIOx->BSRR` atomic set/reset, `AFIO->MAPR` có `SWJ_CFG` write-only, `I2C->SR1`/`SR2` clear flag sequence) phải được đóng gói trong driver kèm chú thích trỏ rõ mục của **RM0008**.
-- Các ISR trong driver giữ thật ngắn gọn (đẩy dữ liệu vào `ringbuf_t` hoặc bật cờ), tránh xử lý nặng hay `printf` trong ngắt.
-
----
-
-## 4. Chiến lược kiểm thử (Verification Strategy)
-
-1. **Host Unit Tests với CppUTest + CppUMock (`firmware/tests/`):**
-   - Biên dịch bằng `gcc`/`g++` native trên Linux (`cmake --preset host-test`), tách biệt hoàn toàn với firmware C11 freestanding trên STM32.
-   - Test mọi logic thuần trong `common/` (`mem_utils`, `ringbuf`, `crc32`, `mini_printf`, `cli_parser`) và dùng **CppUMock** để mock tầng `drivers/` khi test logic `bsp/` (chia page EEPROM, BCD DS1307, debounce button, SD card parser) và state machine của `bootloader/`.
-   - Mọi header C cần test trên host đều bọc `#ifdef __cplusplus extern "C" { ... } #endif`.
-2. **Hardware-in-the-Loop qua UART CLI (`app/`):**
-   - Từ Phase 2 trở đi, mỗi driver mới được gắn thêm một lệnh CLI trên USART1 (ví dụ: `led`, `rgb`, `adc`, `dht11`, `lcd`, `seg7`, `i2c scan`, `rtc`, `eeprom`, `flash id`, `dac tone`, `sd info`).
-   - Gõ lệnh từ terminal (`picocom -b 115200 /dev/ttyACM0`) để kiểm chứng trực tiếp từng chức năng trên board thật.
-3. **Kiểm tra nhị phân & bộ nhớ:**
-   - Mọi bản build tự động sinh `.elf`, `.bin`, `.hex`, `.map`, `.lst` (disassembly) và in bảng `arm-none-eabi-size`.
-   - Sau mỗi phase, kiểm tra `.map` & `.lst` để xác nhận vector table ở đúng `0x0800_0000`, `.data` có LMA ở Flash / VMA ở RAM, và kích thước RAM/Flash nằm trong giới hạn.
+### 3.2. Quy ước Low-Level bắt buộc
+- **Mã lỗi thống nhất** trong `core/status.h` (`bsp_status_t`: `BSP_OK = 0`, `BSP_ERR_PARAM`, `BSP_ERR_TIMEOUT`, `BSP_ERR_BUSY`, `BSP_ERR_NACK`, `BSP_ERR_CRC`, `BSP_ERR_IO`, `BSP_ERR_UNSUPPORTED`).
+- **Mọi vòng chờ phần cứng (`while (...)`) bắt buộc có timeout** (dựa trên `SysTick`/`DWT` hoặc counter) để không bao giờ treo cứng MCU khi rút cảm biến hay treo bus I2C/SPI.
+- **Fault-safe logging:** `core/fault.c` và `BSP_ASSERT()` in log qua **USART1 polling trực tiếp** (không phụ thuộc interrupt hay DMA) để luôn xuất được stack frame kể cả khi hệ thống đã crash trong ISR.
+- **Ghi thanh ghi có hiệu ứng phụ:** `GPIOx->BSRR` (atomic), `AFIO->MAPR` (shadow copy vì `SWJ_CFG` là write-only), chuỗi đọc `I2C->SR1`/`SR2` clear `ADDR`... luôn ghi chú rõ số mục trong **RM0008**.
+- **Học theo chiều sâu:** Với `USART`, `ADC`, `SPI`, `I2C`, luôn hoàn thiện bản **Polling** ổn định trước, rồi nâng lên **Interrupt** và **DMA**.

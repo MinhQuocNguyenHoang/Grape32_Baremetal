@@ -1,69 +1,81 @@
-# Grape32 Unleashed — 100% Bare-Metal Firmware Practice Workspace
+# Grape32 Unleashed — Bare-Metal Mini-BSP
 
-Dự án luyện tập tự xây dựng toàn bộ firmware **100% bare-metal từ con số 0** (Zero-CMSIS, Zero-HAL, Zero-LL) cho devkit **Grape32 Unleashed (STM32F103RCT6)**: từ linker script, startup code bằng C thuần, register map (RM0008 / PM0056), toàn bộ driver ngoại vi & thiết bị trên board, ứng dụng UART CLI/Shell, cho đến custom Bootloader và USB Device.
+Dự án tự xây dựng **Mini-BSP 100% bare-metal từ con số 0** cho board **Grape32 Unleashed (STM32F103RCT6)**: tự viết toàn bộ struct thanh ghi (`Zero-CMSIS`, `Zero-HAL`, `Zero-LL`), linker script, startup code, HardFault dump, driver ngoại vi mức thấp, **Diagnostic Shell** qua UART (đọc/ghi thanh ghi `md`/`mw`, kiểm tra ngoại vi) và kiểm thử tự động trên phần cứng thật (**HIL bằng `pytest + pyserial`**).
 
-## Cấu trúc Workspace
+## Cấu trúc dự án
 
 ```text
 Grape32_Baremetal/
-├── hardware/       # Tài liệu gốc của Grapetech (Schematics, User Guide, Sample_code tham chiếu)
-├── docs/           # Thiết kế kiến trúc, Pinout đối chiếu schematic, Roadmap & Spec từng phase
-└── firmware/       # Git repo chính cho code bare-metal bạn tự viết
+├── boot/                   # Startup code (C), Vector Table, Linker Script (.ld)
+├── drivers/
+│   ├── reg/                # 100% tự viết struct thanh ghi & bitmask (core_cm3.h, memory_map.h, stm32f103rc.h)
+│   ├── hal/                # Driver ngoại vi mức thấp: rcc, afio, gpio, exti, tim, usart, dma, adc, i2c, spi, flash, rtc
+│   └── bsp/                # Ánh xạ chân & driver IC trên board: led, btn, rgb, w25q32, ds1307, at24c, sdcard, lcd, seg7
+├── core/                   # status, mem (memcpy/memset), fault (HardFault dump), assert, ringbuf, log, time (SysTick/DWT)
+├── app/
+│   ├── main.c              # Entry point
+│   └── diag_shell/         # UART Diagnostic CLI (sysinfo, md, mw, fault, gpio, i2c, spi, adc...)
+├── tests/
+│   └── hil_python/         # pytest + pyserial chạy test tự động trực tiếp trên board thật
+├── scripts/                # flash_jlink.sh, debug_jlink.sh, flash_openocd.sh, serial.sh, check_elf.py
+├── cmake/                  # arm-none-eabi-gcc.cmake
+├── docs/                   # HARDWARE_PINOUT.md, MEMORY_MAP.md, ARCHITECTURE.md, ROADMAP.md, captures/
+└── hardware/               # Submodule tài liệu gốc Grapetech (Schematics, User Guide, Sample code)
 ```
 
 ## Tài liệu cốt lõi
 
-1. [docs/HARDWARE_PINOUT.md](docs/HARDWARE_PINOUT.md) — Bảng chân đầy đủ, jumper/solder bridge, cấu hình AFIO remap và các **lỗi sai lệch trong schematic** cần tránh.
-2. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Kiến trúc phân lớp, quy tắc phụ thuộc, quy ước C11 freestanding và chiến lược kiểm thử.
-3. [docs/ROADMAP.md](docs/ROADMAP.md) — Lộ trình 9 chặng (Phase 0 → Phase 8) kèm tiêu chí nghiệm thu trên phần cứng thật.
-4. [docs/phases/PHASE_00_BRINGUP.md](docs/phases/PHASE_00_BRINGUP.md) — Đặc tả chi tiết cho bài khởi động đầu tiên (Linker + Startup C + Blink LED).
+1. [docs/HARDWARE_PINOUT.md](docs/HARDWARE_PINOUT.md) — Bảng chân đầy đủ, jumper/solder bridge, `AFIO->MAPR` và các **lỗi sai lệch trong schematic**.
+2. [docs/MEMORY_MAP.md](docs/MEMORY_MAP.md) — Sơ đồ bộ nhớ Flash 256 KB / SRAM 48 KB, Vector Table và bố trí section của Linker Script.
+3. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Kiến trúc Mini-BSP, quy tắc code C11 freestanding và chiến lược kiểm thử HIL + Logic Analyzer.
+4. [docs/ROADMAP.md](docs/ROADMAP.md) — Lộ trình 8 chặng (Phase 0 → Phase 7) sát thực tế board bring-up.
+5. [docs/phases/PHASE_00_BRINGUP.md](docs/phases/PHASE_00_BRINGUP.md) — Spec chi tiết Phase 0 (Linker + Startup C + Register Structs + Blink LED).
 
 ## Cài đặt Toolchain trên Linux
-
-Hiện máy đã có sẵn `cmake`, `ninja`, `make`. Cần cài thêm trình biên dịch ARM GCC, GDB và công cụ nạp J-Link (hoặc OpenOCD dự phòng):
 
 ### Ubuntu / Debian
 ```bash
 sudo apt update
-sudo apt install -y gcc-arm-none-eabi binutils-arm-none-eabi gdb-multiarch openocd picocom g++ cpputest
+sudo apt install -y gcc-arm-none-eabi binutils-arm-none-eabi gdb-multiarch openocd picocom
 ```
-*(Gói `g++ cpputest` dùng cho Host Unit Tests bằng CppUTest + CppUMock; nếu không cài qua `apt`, CMake sẽ tự kéo CppUTest qua `FetchContent`.)*
 
 ### SEGGER J-Link Software (cho mạch nạp J-Link OB trên board)
-- Tải gói `.deb` / `.tgz` từ trang chủ SEGGER (*J-Link Software and Documentation Pack for Linux*) để có `JLinkExe` và `JLinkGDBServerCLExe`.
-- Kiểm tra cài đặt:
-  ```bash
-  arm-none-eabi-gcc --version
-  JLinkExe -? | head -n 5
-  ```
+- Tải gói `.deb` / `.tgz` từ SEGGER (*J-Link Software and Documentation Pack for Linux*) để có `JLinkExe` và `JLinkGDBServerCLExe`.
 
-## Quy trình Build, Flash & Test
-
-Mọi lệnh chạy trong thư mục `firmware/`:
-
+### Python HIL Test Environment (từ Phase 1+)
 ```bash
-cd firmware
-
-# 1. Build firmware cho STM32F103RCT6 (CMake + Ninja)
-cmake --preset stm32-debug
-cmake --build --preset stm32-debug
-
-# 2. Nạp firmware qua SEGGER J-Link OB
-./scripts/flash_jlink.sh build/stm32-debug/app.bin 0x08000000
-
-# (Dự phòng nếu mạch nạp đang chạy ST-Link V2)
-./scripts/flash_openocd.sh build/stm32-debug/app.elf
-
-# 3. Debug GDB với J-Link GDB Server
-./scripts/debug_jlink.sh build/stm32-debug/app.elf
-
-# 4. Chạy Host Unit Tests (test logic thuần trên PC, không cần board)
-cmake --preset host-test
-cmake --build --preset host-test
-ctest --preset host-test --output-on-failure
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r tests/hil_python/requirements.txt
 ```
 
-## Tài liệu tham chiếu chính thức từ ST & ARM (nên tải về máy)
-- **RM0008:** *STM32F101xx, STM32F102xx, STM32F103xx, STM32F105xx and STM32F107xx advanced Arm-based 32-bit MCUs Reference Manual*
-- **DS5792:** *STM32F103xC, STM32F103xD, STM32F103xE Datasheet*
-- **PM0056:** *STM32F10xxx/20xxx/21xxx/L1xxxx Cortex-M3 programming manual* (SCB, NVIC, SysTick, Core registers)
+## Quy trình Build, Verify, Flash & HIL Test
+
+```bash
+# 1. Build firmware (CMake + Ninja, C11 freestanding, -nostdlib)
+cmake --preset debug
+cmake --build --preset debug
+
+# 2. Kiểm tra nhanh ELF/BIN (.isr_vector @ 0x08000000, MSP = 0x2000C000, không lọt libc)
+./scripts/check_elf.py
+
+# 3. Nạp lên Grape32 Unleashed qua J-Link OB
+./scripts/flash_jlink.sh
+
+# (Dự phòng nếu dùng ST-Link V2)
+./scripts/flash_openocd.sh
+
+# 4. Debug GDB với J-Link GDB Server
+./scripts/debug_jlink.sh
+
+# 5. Mở UART Diagnostic Shell (USART1 VCP: PB6/PB7, 115200 8N1)
+./scripts/serial.sh /dev/ttyACM0 115200
+
+# 6. Chạy HIL tests tự động trên board thật (từ Phase 1+)
+pytest tests/hil_python --port /dev/ttyACM0 -m bringup
+```
+
+## Tài liệu tham chiếu chính thức (ST & ARM)
+- **RM0008:** *STM32F101xx/102xx/103xx/105xx/107xx Reference Manual*
+- **DS5792:** *STM32F103xC/xD/xE Datasheet*
+- **PM0056:** *STM32F10xxx Cortex-M3 Programming Manual* (SCB, NVIC, SysTick, Fault registers)
