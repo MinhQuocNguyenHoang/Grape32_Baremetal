@@ -1,20 +1,93 @@
-/*
- * Linker Script — STM32F103RCT6 (High-Density: 256 KB Flash, 48 KB SRAM)
- * Tham chiếu: docs/MEMORY_MAP.md & docs/phases/PHASE_00_BRINGUP.md
- *
- * TODO (Phase 0): Tự viết linker script từ con số 0:
- *   1. ENTRY(Reset_Handler)
- *   2. MEMORY:
- *        FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 256K
- *        RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 48K
- *   3. _estack = ORIGIN(RAM) + LENGTH(RAM);   (0x2000C000)
- *      _min_stack_size = 0x800;               (2 KB minimum stack reservation)
- *   4. SECTIONS:
- *        - .isr_vector : đặt đầu FLASH, KEEP(*(.isr_vector))
- *        - .text       : *(.text*) *(.rodata*) ALIGN(4)
- *        - _sidata = LOADADDR(.data);
- *        - .data       : >RAM AT>FLASH, định nghĩa _sdata, _edata (ALIGN(4))
- *        - .bss        : (NOLOAD) >RAM, định nghĩa _sbss, _ebss (ALIGN(4))
- *        - ._stack_check (NOLOAD) : . = . + _min_stack_size; >RAM
- *        - /DISCARD/   : *(.ARM.exidx*) *(.ARM.extab*)
- */
+/* Entry point */
+ENTRY(Reset_Handler)
+
+/* Highest address of the user mode */
+_estack = ORIGIN(RAM) + LENGTH(RAM);
+
+
+_Min_Heap_Size = 0x200; /* required amount of heap */
+_Min_Stack_Size = 0x400; /* required amount of stack */
+
+/* Memories definition */
+MEMORY
+{
+  RAM    (xrw)    : ORIGIN = 0x20000000,   LENGTH = 48K
+  FLASH    (rx)    : ORIGIN = 0x8000000,   LENGTH = 256K
+}
+
+/* Section */
+SECTIONS
+{
+    .isr_vector :
+    {
+        . = ALIGN(4);
+        KEEP(*(.isr_vector))
+        . = ALIGN(4);
+    } > FLASH
+
+    .text :
+    {
+        . = ALIGN(4);
+        *(.text)
+        *(.text*)
+        *(.glue_7)
+        *(.glue_7t)
+        *(.eh_frame)
+
+        KEEP(*(.init))
+        KEEP(*(.fini))
+
+        . = ALIGN(4);
+        _etext = .;
+    } > FLASH
+
+    .rodata :
+    {
+        . = ALIGN(4);
+        *(.rodata)
+        *(.rodata*)
+        . = ALIGN(4);
+    } > FLASH
+
+    _sidata = LOADADDR(.data);
+
+    .data :
+    {
+        . = ALIGN(4);
+        _sdata = .;        /* create a global symbol at data start */
+        *(.data)           /* .data sections */
+        *(.data*)          /* .data* sections */
+        *(.RamFunc)        /* .RamFunc sections */
+        *(.RamFunc*)       /* .RamFunc* sections */
+
+        . = ALIGN(4);
+        _edata = .;        /* define a global symbol at data end */
+
+    } >RAM AT> FLASH
+
+    .bss (NOLOAD) :
+    {
+        . = ALIGN(4);
+        /* This is used by the startup in order to initialize the .bss section */
+        _sbss = .;         /* define a global symbol at bss start */
+        __bss_start__ = _sbss;
+        *(.bss)
+        *(.bss*)
+        *(COMMON)
+
+        . = ALIGN(4);
+        _ebss = .;         /* define a global symbol at bss end */
+        __bss_end__ = _ebss;
+    } >RAM
+
+    /* User_heap_stack section, used to check that there is enough "RAM" Ram  type memory left */
+    ._user_heap_stack (NOLOAD) :
+    {
+        . = ALIGN(8);
+        PROVIDE ( end = . );
+        PROVIDE ( _end = . );
+        . = . + _Min_Heap_Size;
+        . = . + _Min_Stack_Size;
+        . = ALIGN(8);
+    } >RAM
+}
